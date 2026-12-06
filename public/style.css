@@ -769,6 +769,17 @@ body[data-screen="room"] .white-toggle input:checked + .toggle-track { backgroun
 }
 .chess-art-board + .chess-art-board { margin-left:-7%; transform:rotate(12deg) translateY(5%); }
 .chess-art-board .chess-piece { width:72%; }
+@media (prefers-reduced-motion:no-preference) {
+  .home-option .chess-art-board .chess-piece {
+    transition:transform .5s var(--motion-out);
+  }
+  .home-option:is(:hover,:focus-within) .chess-art-board:first-child .chess-piece {
+    transform:translateX(-22%);
+  }
+  .home-option:is(:hover,:focus-within) .chess-art-board + .chess-art-board .chess-piece {
+    transform:translate(24%,-32%) rotate(10deg) scale(1.08);
+  }
+}
 .lobby-banner-art.bughouse-option { background:transparent; }
 .chess-entry-note { margin-bottom:18px; }
 
