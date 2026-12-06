@@ -12,9 +12,9 @@ function setup(count = 4, start = true) {
   return room;
 }
 
-function submit(room, token, action, data = {}) {
+function submit(room, token, action, data = {}, now = 2000) {
   const { id, seat, boards } = view(room, token).round;
-  act(room, token, 'bughouse-' + action, { roundId: id, revision: boards[seat.board].revision, position: boards[0].revision + boards[1].revision, ...data }, 2000);
+  act(room, token, 'bughouse-' + action, { roundId: id, revision: boards[seat.board].revision, position: boards[0].revision + boards[1].revision, ...data }, now);
 }
 
 function move(room, token, from, to, promotion) {
@@ -24,7 +24,7 @@ function move(room, token, from, to, promotion) {
 test('chess rooms seat exactly four and cannot enter or leave through game switching', () => {
   const room = setup(3, false);
   const host = room.players[0];
-  assert.deepEqual(room.settings, { game: 'bughouse', capacity: 4 });
+  assert.deepEqual(room.settings, { game: 'bughouse', capacity: 4, timeControl: { minutes: 10, increment: 0 } });
   assert.throws(() => act(room, 'host', 'start'), /ровно четыре/);
   assert.throws(() => act(room, 'host', 'switch-game', { game: 'spy' }), /Неизвестное действие/);
   assert.throws(() => act(room, 'host', 'settings', { game: 'wordmine' }), /Неизвестное действие/);
@@ -42,8 +42,9 @@ test('chess rooms seat exactly four and cannot enter or leave through game switc
   const started = view(room, 'second');
   assert.deepEqual(started.round.seat, { board: 1, color: 'b', team: 1 });
   assert.deepEqual(view(room, 'host').round.seat, { board: 0, color: 'w', team: 1 });
-  assert.equal(tick(room, 7_000_000), false);
+  assert.equal(tick(room, 600_999), false);
   assert.equal(room.phase, 'chess');
+  assert.deepEqual(started.round.boards.map(board => board.clock), Array(2).fill({ remainingMs: { w: 600_000, b: 600_000 }, deadline: 601_000 }));
   assert.ok(started.players.every(player => !Object.hasOwn(player, 'token')));
 });
 
@@ -59,10 +60,10 @@ test('the host can swap both boards’ colors in the lobby without changing team
   assert.deepEqual(swapped.seats, original.map(({ w, b }) => ({ w: b, b: w })));
   assert.ok(swapped.players.every(player => !player.ready));
 
-  act(room, 'host', 'start');
+  act(room, 'host', 'start', {}, 1000);
   assert.deepEqual(view(room, 'host').round.seat, { board: 0, color: 'b', team: 1 });
   assert.deepEqual(view(room, 'second').round.seat, { board: 1, color: 'w', team: 1 });
-  assert.throws(() => act(room, 'host', 'bughouse-swap-colors'), /доступны в лобби/);
+  assert.throws(() => act(room, 'host', 'bughouse-swap-colors', {}, 1000), /доступны в лобби/);
   assert.throws(() => move(room, 'host', 'e7', 'e5'), /ход соперника/);
   move(room, 'partner', 'e2', 'e4');
   move(room, 'host', 'd7', 'd5');
@@ -167,9 +168,13 @@ test('rejoining restores the seat, and leaving forfeits the match for the depart
   assert.throws(() => view(room, 'host'), /Войдите снова/);
   assert.deepEqual(view(room, 'host-returned').round, started);
   const departingId = view(room, 'partner').me;
-  act(room, 'partner', 'leave');
+  act(room, 'partner', 'leave', {}, 3000);
   assert.equal(room.phase, 'finished');
   assert.deepEqual(room.round.result, { reason: 'resignation', winnerTeam: 2, board: 1 });
+  assert.deepEqual(room.round.boards.map(board => board.clock), [
+    { remainingMs: { w: 599_000, b: 599_000 }, deadline: null },
+    { remainingMs: { w: 598_000, b: 600_000 }, deadline: null }
+  ]);
   const back = joinRoom(room, newPlayer('Partner', 'partner-returned'));
   assert.equal(back.id, departingId);
   act(room, 'host-returned', 'lobby');
@@ -189,4 +194,68 @@ test('all four players must agree to a draw in the current position', () => {
   submit(room, 'second', 'draw');
   assert.equal(room.phase, 'finished');
   assert.deepEqual(room.round.result, { reason: 'agreement', winnerTeam: null, board: null });
+});
+
+test('only the host can set a valid time control before starting a match', () => {
+  const room = setup(4, false);
+  const timeControl = { minutes: 5, increment: 3 };
+  assert.throws(() => act(room, 'partner', 'bughouse-clock', { timeControl }, 1000), /ведущему/);
+  assert.throws(() => act(room, 'host', 'bughouse-clock', { timeControl: { minutes: 0 } }, 1000), /Минуты на игрока/);
+  assert.throws(() => act(room, 'host', 'start', { timeControl: { increment: -1 } }, 1000), /Добавление секунд/);
+  assert.equal(room.phase, 'lobby');
+  act(room, 'host', 'bughouse-clock', { timeControl }, 1000);
+  assert.deepEqual(view(room, 'partner').settings.timeControl, timeControl);
+  act(room, 'host', 'start', { timeControl: { minutes: '2', increment: '0' } }, 2000);
+  assert.deepEqual(view(room, 'partner').settings.timeControl, { minutes: 2, increment: 0 });
+  assert.equal(room.round.boards[1].clock.deadline, 122_000);
+  assert.throws(() => act(room, 'host', 'bughouse-clock', { timeControl }, 2000), /доступны в лобби/);
+});
+
+test('legal moves and drops charge the active clock and add its increment only on that board', () => {
+  const room = setup(4, false);
+  act(room, 'host', 'start', { timeControl: { minutes: 1, increment: 2 } }, 1000);
+  const [board, other] = room.round.boards;
+  submit(room, 'host', 'move', { from: 'e2', to: 'e4' }, 5500);
+  assert.deepEqual(board.clock, { remainingMs: { w: 57_500, b: 60_000 }, deadline: 65_500 });
+  assert.throws(() => submit(room, 'first', 'move', { from: 'e7', to: 'e4' }, 6000), /Недопустимый ход/);
+  assert.equal(board.clock.deadline, 65_500);
+  board.reserve.b.n = 1;
+  submit(room, 'first', 'drop', { piece: 'n', to: 'f6' }, 8500);
+  assert.deepEqual(board.clock, { remainingMs: { w: 57_500, b: 59_000 }, deadline: 66_000 });
+  assert.deepEqual(other.clock, { remainingMs: { w: 60_000, b: 60_000 }, deadline: 61_000 });
+});
+
+test('the earliest flag ends both boards and a late move cannot change the result', () => {
+  const room = setup();
+  submit(room, 'host', 'move', { from: 'e2', to: 'e4' }, 51_000);
+  submit(room, 'first', 'move', { from: 'e7', to: 'e5' }, 660_000);
+  const { round, phase } = view(room, 'host', 660_000);
+  assert.equal(phase, 'finished');
+  assert.deepEqual(round.result, { reason: 'timeout', winnerTeam: 1, board: 1 });
+  assert.equal(round.boards[0].pieces.e7, 'bp');
+  assert.deepEqual(round.boards.map(board => board.clock), [
+    { remainingMs: { w: 550_000, b: 50_000 }, deadline: null },
+    { remainingMs: { w: 0, b: 600_000 }, deadline: null }
+  ]);
+  assert.equal(tick(room, 700_000), false);
+});
+
+test('simultaneous flags by opposing teams draw the match', () => {
+  const room = setup();
+  assert.equal(tick(room, 601_000), true);
+  assert.deepEqual(room.round.result, { reason: 'timeout', winnerTeam: null, board: null });
+  assert.deepEqual(room.round.boards.map(board => board.clock.remainingMs.w), [0, 0]);
+});
+
+test('legacy active matches keep their original timing and get clocks on the next match', () => {
+  const room = setup();
+  delete room.settings.timeControl;
+  room.round.boards.forEach(board => { delete board.clock; });
+  assert.equal(tick(room, 7_000_000), false);
+  assert.equal(view(room, 'host').round.boards[0].clock, null);
+  assert.deepEqual(view(room, 'host').settings.timeControl, { minutes: 10, increment: 0 });
+  move(room, 'host', 'e2', 'e4');
+  act(room, 'host', 'lobby', {}, 7_000_000);
+  act(room, 'host', 'start', {}, 7_000_000);
+  assert.equal(view(room, 'host').round.boards[0].clock.deadline, 7_600_000);
 });

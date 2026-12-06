@@ -17,6 +17,7 @@ export function bughouseLobby(room) {
   const host = room.me === room.hostId;
   const full = room.players.length === 4;
   const ready = room.players.find(player => player.id === room.me).ready;
+  const { minutes, increment } = room.settings.timeControl;
   const teams = [1, 2].map(team => room.seats.map(board => {
     const color = board.w.team === team ? 'w' : 'b';
     return { id: board[color].id, color };
@@ -26,7 +27,13 @@ export function bughouseLobby(room) {
   return `<section class="lobby-color-banner"><div><h2>${tr('bughouse')}</h2></div><div class="lobby-banner-art bughouse-option">${bughouseArt()}</div></section>
     <div class="chess-teams">${teams.map((team, index) => `<section class="panel"><h2>${tr('chessTeam', { team: index + 1 })}</h2><ul>${team.map(seat => `<li><span>${esc(person(room, seat.id))}</span><span class="muted">${tr(turnColor(seat.color))}</span></li>`).join('')}</ul></section>`).join('')}</div>
     ${host ? `<div class="panel chess-lobby-controls">${partnerPicker}<button type="button" class="secondary" id="chess-swap-colors" data-action="bughouse-swap-colors" aria-pressed="${room.colorsSwapped}">${tr('chessSwapColors')}</button></div>` : ''}
-    <div class="panel lobby-bottom"><div><h3>${tr('playerCount', { count: room.players.length })}</h3><p>${tr(full ? 'canStart' : 'chessWaiting')}</p></div><div class="buttons"><button class="${ready ? 'secondary' : 'primary'}" data-action="ready" aria-pressed="${ready}">${ready ? '✓ ' : ''}${tr('ready')}</button>${host ? `<button class="primary" data-action="start" ${full ? '' : 'disabled'}>${tr('start')} →</button>` : ''}</div></div>`;
+    ${host ? `<form class="panel" id="chess-clock-form">
+      <h2>${tr('chessTimeControl')}</h2>
+      <div class="settings-grid"><div class="field"><label for="chess-minutes">${tr('chessMinutes')}</label><input id="chess-minutes" name="minutes" type="number" min="1" max="180" step="1" value="${minutes}" required></div>
+      <div class="field"><label for="chess-increment">${tr('chessIncrement')}</label><input id="chess-increment" name="increment" type="number" min="0" max="180" step="1" value="${increment}" required></div></div>
+      <div class="settings-save"><button class="secondary" type="submit" value="bughouse-clock">${tr('save')}</button></div>
+    </form>` : `<section class="panel"><h2>${tr('chessTimeControl')}</h2><p>${tr('chessTimeControlSummary', { minutes, increment })}</p></section>`}
+    <div class="panel lobby-bottom"><div><h3>${tr('playerCount', { count: room.players.length })}</h3><p>${tr(full ? 'canStart' : 'chessWaiting')}</p></div><div class="buttons"><button class="${ready ? 'secondary' : 'primary'}" data-action="ready" aria-pressed="${ready}">${ready ? '✓ ' : ''}${tr('ready')}</button>${host ? `<button class="primary" type="submit" form="chess-clock-form" value="start" ${full ? '' : 'disabled'}>${tr('start')} →</button>` : ''}</div></div>`;
 }
 
 function reserve(board, color, playable) {
@@ -52,7 +59,10 @@ function renderBoard(room, index, color, title) {
   const squares = [...(color === 'w' ? '87654321' : '12345678')].flatMap(rank => [...(color === 'w' ? 'abcdefgh' : 'hgfedcba')].map(file => file + rank));
   const side = sideColor => {
     const seat = round.seats[index][sideColor];
-    return `<div class="chess-side"><div class="chess-player"><span class="chess-turn-dot ${board.turn === sideColor && room.phase === 'chess' ? 'active' : ''}" aria-hidden="true"></span><strong>${esc(person(room, seat.id))}</strong><span class="muted">${tr(turnColor(sideColor))}</span></div>${reserve(board, sideColor, playable && sideColor === color)}</div>`;
+    const name = person(room, seat.id);
+    const active = board.turn === sideColor && room.phase === 'chess';
+    const clock = board.clock ? `<span class="chess-clock${active ? ' active' : ''}" data-chess-clock="${index}${sideColor}" role="timer" aria-label="${tr('chessClockFor', { name })}"></span>` : '';
+    return `<div class="chess-side"><div class="chess-side-info"><div class="chess-player"><span class="chess-turn-dot${active ? ' active' : ''}" aria-hidden="true"></span><strong>${esc(name)}</strong><span class="muted">${tr(turnColor(sideColor))}</span></div>${reserve(board, sideColor, playable && sideColor === color)}</div>${clock}</div>`;
   };
   return `<section class="chess-board-panel"><div class="chess-board-heading"><h2>${tr(title)}</h2>${room.phase === 'chess' ? `<p class="chess-board-status">${tr(playable ? 'chessYourTurn' : 'chessToMove', { name: person(room, round.seats[index][board.turn].id) })}${board.check ? ` · ${tr('chessCheck')}` : ''}</p>` : ''}</div>
     ${side(opposite(color))}<div class="chess-board" role="group" aria-label="${tr(title)}" ${playable ? 'data-chess-board' : ''}>${squares.map((square, i) => {
@@ -79,13 +89,27 @@ export function renderBughouse(room) {
   }
   const result = round.result;
   const outcome = result?.winnerTeam ? tr('chessWinner', { team: result.winnerTeam }) : tr('chessDrawn');
-  const resultText = result && `<section class="panel chess-result" role="status"><h2>${outcome}</h2><p>${tr('chessResult_' + result.reason)}</p></section>`;
+  const reason = result?.reason === 'timeout' && result.winnerTeam === null ? 'doubleTimeout' : result?.reason;
+  const resultText = result && `<section class="panel chess-result" role="status"><h2>${outcome}</h2><p>${tr('chessResult_' + reason)}</p></section>`;
   const primaryBoard = seat ? renderBoard(room, seat.board, seat.color, 'chessYourBoard') : renderBoard(room, 0, 'w', 'chessBoardA');
   const otherBoard = seat ? renderBoard(room, 1 - seat.board, opposite(seat.color), 'chessPartnerBoard') : renderBoard(room, 1, 'w', 'chessBoardB');
   const voted = round.drawVotes.includes(room.me);
   const actions = room.phase === 'chess' && seat ? `<div class="chess-actions"><button class="secondary" id="chess-draw" aria-pressed="${voted}">${tr(voted ? 'chessWithdrawDraw' : 'chessOfferDraw')}</button><button class="text-button" id="chess-resign">${tr('chessResign')}</button>${round.drawVotes.length ? `<span class="muted" role="status">${tr('chessDrawVotes', { count: round.drawVotes.length })}</span>` : ''}</div>` : '';
   return `${resultText || ''}<div class="chess-boards">${primaryBoard}${otherBoard}</div>${actions}${room.phase === 'finished' && room.me === room.hostId ? `<div class="admin-controls"><button class="text-button" id="lobby-button">${tr('toLobby')} ↗</button></div>` : ''}
     ${promotion ? `<dialog class="dialog chess-promotion" id="chess-promotion"><h2>${tr('chessPromote')}</h2><div>${promotion.moves.map(move => `<button class="secondary" type="button" data-chess-promotion="${move.promotion}" aria-label="${tr(pieceNames[move.promotion])}">${renderPiece(move.promotion, seat.color)}</button>`).join('')}</div><button class="text-button" id="chess-cancel-promotion">${tr('cancel')}</button></dialog>` : ''}`;
+}
+
+export function updateBughouseClocks(root, round, now) {
+  root.querySelectorAll('[data-chess-clock]').forEach(element => {
+    const [index, color] = element.dataset.chessClock;
+    const { clock, turn } = round.boards[index];
+    const running = turn === color && clock.deadline !== null;
+    const ms = running ? Math.min(clock.deadline - now, clock.remainingMs[color]) : clock.remainingMs[color];
+    const seconds = Math.max(0, Math.ceil(ms / 1000));
+    const text = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    if (element.textContent !== text) element.textContent = text;
+    element.classList.toggle('low', running && seconds <= 10);
+  });
 }
 
 export function bindBughouse(root, room, mutate, rerender, confirmAction) {

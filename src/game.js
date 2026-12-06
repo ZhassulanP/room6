@@ -1,7 +1,8 @@
 import { DICTIONARIES, SPY_WORDS } from './words.js';
-import { bughouseSeats, bughouseView, playBughouse, resignBughouse, startBughouse } from './bughouse.js';
+import { bughouseSeats, bughouseView, playBughouse, resignBughouse, startBughouse, tickBughouse } from './bughouse.js';
 
 const WORD_MINE_SCHEDULE_VERSION = 1;
+const DEFAULT_BUGHOUSE_TIME_CONTROL = { minutes: 10, increment: 0 };
 
 export class GameError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -13,9 +14,15 @@ const integer = (value, min, max, label) => {
   requireThat(Number.isSafeInteger(n) && n >= min && n <= max, `${label}: от ${min} до ${max}.`);
   return n;
 };
+function bughouseTimeControl(input, fallback = DEFAULT_BUGHOUSE_TIME_CONTROL) {
+  return {
+    minutes: integer(input?.minutes ?? fallback.minutes, 1, 180, 'Минуты на игрока'),
+    increment: integer(input?.increment ?? fallback.increment, 0, 180, 'Добавление секунд за ход')
+  };
+}
 export function settings(input = {}, count = 0) {
   const game = input.game ?? 'wordmine';
-  if (game === 'bughouse') return { game, capacity: 4 };
+  if (game === 'bughouse') return { game, capacity: 4, timeControl: bughouseTimeControl(input.timeControl) };
   requireThat(['wordmine', 'spy'].includes(game), 'Неизвестная игра.');
   const wordLanguage = input.wordLanguage ?? 'ru';
   requireThat(Object.hasOwn(DICTIONARIES, wordLanguage), 'Неизвестный язык словаря.');
@@ -207,7 +214,7 @@ function finish(room, outcome, winnerIds = [], mine = null) {
   room.progress[room.round.guesserId].guessed++;
 }
 export function tick(room, now) {
-  if (room.settings.game === 'bughouse') return false;
+  if (room.settings.game === 'bughouse') return tickBughouse(room, now);
   let changed = ensureState(room);
   // Apply the current timing rules to rooms saved before this update as well.
   if (room.settings.duration !== null || room.settings.miningDuration !== 60) {
@@ -229,19 +236,22 @@ export function act(room, token, action, data = {}, now = Date.now()) {
       onlyHost();
       requireThat(room.phase === 'lobby', 'Игра уже началась.');
       requireThat(room.players.length === 4, 'Для шахмат нужны ровно четыре игрока.');
-      startBughouse(room);
-    } else if (action === 'bughouse-partner' || action === 'bughouse-swap-colors') {
+      room.settings.timeControl = bughouseTimeControl(data?.timeControl, room.settings.timeControl);
+      startBughouse(room, now);
+    } else if (['bughouse-partner', 'bughouse-swap-colors', 'bughouse-clock'].includes(action)) {
       onlyHost();
       requireThat(room.phase === 'lobby', 'Настройки доступны в лобби.');
       if (action === 'bughouse-partner') {
         requireThat(room.players.some(player => player.id === data?.playerId && player.id !== p.id), 'Игрок не найден.');
         room.settings.partnerId = data.playerId;
-      } else {
+      } else if (action === 'bughouse-swap-colors') {
         room.settings.colorsSwapped = !room.settings.colorsSwapped;
+      } else {
+        room.settings.timeControl = bughouseTimeControl(data?.timeControl, room.settings.timeControl);
       }
       room.players.forEach(player => { player.ready = false; });
     } else if (['bughouse-move', 'bughouse-drop', 'bughouse-resign', 'bughouse-draw'].includes(action)) {
-      playBughouse(room, p.id, action, data, requireThat);
+      playBughouse(room, p.id, action, data, now, requireThat);
     } else throw new GameError('Неизвестное действие.');
     room.updated = now;
     return p;
@@ -344,7 +354,7 @@ export function act(room, token, action, data = {}, now = Date.now()) {
     if (room.hostId === id) room.hostId = room.players[0]?.id ?? null;
     delete room.progress[id];
     if (room.settings.game === 'bughouse') {
-      if (room.phase === 'chess') resignBughouse(room, id);
+      if (room.phase === 'chess') resignBughouse(room, id, now);
     } else if (room.settings.game === 'spy' && !['lobby', 'finished', 'result'].includes(room.phase)) {
       // A departure cancels the exposed round without awarding points.
       startSpyRound(room);
@@ -381,7 +391,7 @@ export function view(room, token, now = Date.now()) {
     return {
       code: room.code, me: p.id, hostId: room.hostId, phase: room.phase,
       players: room.players.map(({ id, name, ready, score }) => ({ id, name, ready, score })),
-      settings: { game: 'bughouse', capacity: 4 }, serverNow: now,
+      settings: { game: 'bughouse', capacity: 4, timeControl: room.settings.timeControl ?? DEFAULT_BUGHOUSE_TIME_CONTROL }, serverNow: now,
       round: room.round ? bughouseView(room, p.id) : null,
       ...(room.phase === 'lobby' && { seats: bughouseSeats(room), colorsSwapped: room.settings.colorsSwapped === true })
     };

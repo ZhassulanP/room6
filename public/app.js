@@ -1,6 +1,6 @@
 import { t, getLanguage, setLanguage, languages, translateError } from './i18n.js';
 import { renderScoreboard } from './scoreboard.js';
-import { bindBughouse, bughouseArt, bughouseLobby, renderBughouse } from './bughouse.js';
+import { bindBughouse, bughouseArt, bughouseLobby, renderBughouse, updateBughouseClocks } from './bughouse.js';
 
 const $ = selector => document.querySelector(selector);
 const app = $('#app');
@@ -206,6 +206,15 @@ function renderRoom() {
   $('#guess-form')?.addEventListener('submit',e=>{e.preventDefault();mutate('guess',{word:$('#guess-word').value}).then(success=>{if(success){drafts.delete('guess-word');if($('#guess-word'))$('#guess-word').value='';}});});
   if (chess) bindBughouse(app, room, mutate, renderRoom, confirmAction);
   else bindSpy();
+  $('#chess-clock-form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    const action = event.submitter?.value === 'start' ? 'start' : 'bughouse-clock';
+    const timeControl = Object.fromEntries(new FormData(event.currentTarget));
+    if (!await mutate(action, { timeControl })) return;
+    drafts.delete('chess-minutes');
+    drafts.delete('chess-increment');
+    if (action === 'bughouse-clock' && room) { renderRoom(); toast(t('saved')); }
+  });
   $('#settings-form')?.addEventListener('submit',e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.currentTarget));d.useDefaultWords=$('#default-words').checked;d.mrWhite=$('#set-white')?.checked||false;mutate('settings',d).then(success=>{if(success){drafts.clear();renderRoom();toast(t('saved'));}});});
   for(const [id,value] of drafts) { const input=document.getElementById(id);if(input){if(input.type==='checkbox')input.checked=value;else input.value=value;} }
   document.querySelectorAll('.room-main input,.room-main textarea,.room-main select').forEach(input=>input.addEventListener('input',()=>drafts.set(input.id,input.type==='checkbox'?input.checked:input.value)));
@@ -299,6 +308,10 @@ function tickMineCountdown(seconds) {
   tick.stop(now + 0.04);
 }
 function updateTimer() {
+  if (room?.settings.game === 'bughouse' && room.round) {
+    updateBughouseClocks(app, room.round, Date.now() + offset);
+    return;
+  }
   const element=$('#timer'); if(!element||!room?.round)return;
   const deadline=room.round.deadline;
   element.classList.toggle('untimed',!deadline);

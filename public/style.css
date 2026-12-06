@@ -795,10 +795,14 @@ body[data-screen="room"] .white-toggle input:checked + .toggle-track { backgroun
 .chess-board-heading h2 { font-size:clamp(19px,6cqi,27px); margin:0; }
 .chess-board-status { color:var(--muted); font-size:13px; overflow-wrap:anywhere; }
 .chess-side { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:3px 9px; padding:4px 0; min-height:43px; }
+.chess-side-info { display:flex; flex:1; min-width:0; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:3px 9px; }
 .chess-player { display:flex; align-items:baseline; gap:4px 7px; flex-wrap:wrap; min-width:0; font-size:14px; }
 .chess-player strong { overflow-wrap:anywhere; }
 .chess-turn-dot { display:inline-block; align-self:center; width:8px; height:8px; border:1px solid var(--strong-line); border-radius:50%; }
 .chess-turn-dot.active { background:var(--cobalt); border-color:var(--cobalt); }
+.chess-clock { flex-shrink:0; min-width:5ch; padding:4px 7px; border:1px solid var(--line); border-radius:var(--corner-radius); background:var(--surface-soft); color:var(--text); text-align:right; font:600 18px/1.1 monospace; }
+.chess-clock.active { background:var(--button-bg); border-color:var(--button-bg); color:var(--button-text); }
+.chess-clock.low { background:var(--orange-bg); border-color:var(--danger-border); color:var(--orange-text); }
 .chess-board { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); grid-template-rows:repeat(8,minmax(0,1fr)); aspect-ratio:1; border:1px solid #263c4a; border-radius:3px; overflow:hidden; }
 .chess-square { position:relative; display:grid; place-items:center; min-width:0; min-height:0; padding:0; border:0; border-radius:0; background:var(--light-square); color:#324b5d; }
 .chess-square.chess-dark { background:var(--dark-square); color:#1d3446; }
