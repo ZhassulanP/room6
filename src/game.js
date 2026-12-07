@@ -1,5 +1,5 @@
 import { DICTIONARIES, SPY_WORDS } from './words.js';
-import { bughouseSeats, bughouseView, playBughouse, resignBughouse, startBughouse, tickBughouse } from './bughouse.js';
+import { bughouseSeats, bughouseView, canRematchBughouse, playBughouse, resignBughouse, startBughouse, swapBughouseColors, tickBughouse } from './bughouse.js';
 
 const WORD_MINE_SCHEDULE_VERSION = 1;
 const DEFAULT_BUGHOUSE_TIME_CONTROL = { minutes: 10, increment: 0 };
@@ -238,6 +238,16 @@ export function act(room, token, action, data = {}, now = Date.now()) {
       requireThat(room.players.length === 4, 'Для шахмат нужны ровно четыре игрока.');
       room.settings.timeControl = bughouseTimeControl(data?.timeControl, room.settings.timeControl);
       startBughouse(room, now);
+    } else if (action === 'bughouse-rematch') {
+      onlyHost();
+      requireThat(room.round && data?.roundId === room.round.id, 'Эта партия уже завершилась или сменилась.', 409);
+      requireThat(room.phase === 'finished', 'Сначала завершите партию.', 409);
+      requireThat(canRematchBughouse(room), 'Для реванша нужны те же четыре игрока.', 409);
+      const swapColors = data.swapColors === true;
+      const { seats } = room.round;
+      if (swapColors) room.settings.colorsSwapped = !room.settings.colorsSwapped;
+      room.settings.timeControl ??= { ...DEFAULT_BUGHOUSE_TIME_CONTROL };
+      startBughouse(room, now, swapColors ? swapBughouseColors(seats) : seats);
     } else if (['bughouse-partner', 'bughouse-swap-colors', 'bughouse-clock'].includes(action)) {
       onlyHost();
       requireThat(room.phase === 'lobby', 'Настройки доступны в лобби.');
@@ -393,6 +403,7 @@ export function view(room, token, now = Date.now()) {
       players: room.players.map(({ id, name, ready, score }) => ({ id, name, ready, score })),
       settings: { game: 'bughouse', capacity: 4, timeControl: room.settings.timeControl ?? DEFAULT_BUGHOUSE_TIME_CONTROL }, serverNow: now,
       round: room.round ? bughouseView(room, p.id) : null,
+      canRematch: p.id === room.hostId && canRematchBughouse(room),
       ...(room.phase === 'lobby' && { seats: bughouseSeats(room), colorsSwapped: room.settings.colorsSwapped === true })
     };
   }

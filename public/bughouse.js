@@ -90,12 +90,15 @@ export function renderBughouse(room) {
   const result = round.result;
   const outcome = result?.winnerTeam ? tr('chessWinner', { team: result.winnerTeam }) : tr('chessDrawn');
   const reason = result?.reason === 'timeout' && result.winnerTeam === null ? 'doubleTimeout' : result?.reason;
-  const resultText = result && `<section class="panel chess-result" role="status"><h2>${outcome}</h2><p>${tr('chessResult_' + reason)}</p></section>`;
+  const rematch = room.canRematch ? `<button class="primary" type="button" data-chess-rematch="keep">${tr('chessRematch')}</button>
+    <button class="secondary" type="button" data-chess-rematch="swap">${tr('chessRematchSwap')}</button>` : '';
+  const resultActions = room.me === room.hostId ? `<div class="chess-actions">${rematch}<button class="text-button" type="button" id="lobby-button">${tr('toLobby')} ↗</button></div>` : '';
+  const resultText = result && `<section class="panel chess-result"><div role="status"><h2>${outcome}</h2><p>${tr('chessResult_' + reason)}</p></div>${resultActions}</section>`;
   const primaryBoard = seat ? renderBoard(room, seat.board, seat.color, 'chessYourBoard') : renderBoard(room, 0, 'w', 'chessBoardA');
   const otherBoard = seat ? renderBoard(room, 1 - seat.board, opposite(seat.color), 'chessPartnerBoard') : renderBoard(room, 1, 'w', 'chessBoardB');
   const voted = round.drawVotes.includes(room.me);
   const actions = room.phase === 'chess' && seat ? `<div class="chess-actions"><button class="secondary" id="chess-draw" aria-pressed="${voted}">${tr(voted ? 'chessWithdrawDraw' : 'chessOfferDraw')}</button><button class="text-button" id="chess-resign">${tr('chessResign')}</button>${round.drawVotes.length ? `<span class="muted" role="status">${tr('chessDrawVotes', { count: round.drawVotes.length })}</span>` : ''}</div>` : '';
-  return `${resultText || ''}<div class="chess-boards">${primaryBoard}${otherBoard}</div>${actions}${room.phase === 'finished' && room.me === room.hostId ? `<div class="admin-controls"><button class="text-button" id="lobby-button">${tr('toLobby')} ↗</button></div>` : ''}
+  return `${resultText || ''}<div class="chess-boards">${primaryBoard}${otherBoard}</div>${actions}
     ${promotion ? `<dialog class="dialog chess-promotion" id="chess-promotion"><h2>${tr('chessPromote')}</h2><div>${promotion.moves.map(move => `<button class="secondary" type="button" data-chess-promotion="${move.promotion}" aria-label="${tr(pieceNames[move.promotion])}">${renderPiece(move.promotion, seat.color)}</button>`).join('')}</div><button class="text-button" id="chess-cancel-promotion">${tr('cancel')}</button></dialog>` : ''}`;
 }
 
@@ -116,6 +119,9 @@ export function bindBughouse(root, room, mutate, rerender, confirmAction) {
   root.querySelector('#chess-partner')?.addEventListener('change', event => mutate('bughouse-partner', { playerId: event.target.value }));
   if (!room.round?.seat) return;
   const { round } = room;
+  root.querySelectorAll('[data-chess-rematch]').forEach(button => button.addEventListener('click', () => {
+    mutate('bughouse-rematch', { roundId: round.id, swapColors: button.dataset.chessRematch === 'swap' });
+  }));
   const board = round.boards[round.seat.board];
   const play = (move, action = 'bughouse-move') => {
     selected = promotion = null;

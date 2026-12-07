@@ -196,6 +196,61 @@ test('all four players must agree to a draw in the current position', () => {
   assert.deepEqual(room.round.result, { reason: 'agreement', winnerTeam: null, board: null });
 });
 
+test('a host rematch resets both boards and clocks while keeping seats or swapping colors', () => {
+  const room = setup(4, false);
+  const timeControl = { minutes: 3, increment: 2 };
+  act(room, 'host', 'bughouse-partner', { playerId: room.players[3].id });
+  act(room, 'host', 'start', { timeControl }, 1000);
+  const original = structuredClone(room.round);
+  assert.equal(view(room, 'host').canRematch, false);
+  assert.throws(() => submit(room, 'host', 'rematch'), { status: 409, message: /завершите партию/ });
+
+  move(room, 'host', 'e2', 'e4');
+  move(room, 'partner', 'd7', 'd5');
+  move(room, 'host', 'e4', 'd5');
+  submit(room, 'partner', 'draw');
+  submit(room, 'first', 'resign');
+  assert.equal(view(room, 'host').canRematch, true);
+  assert.equal(view(room, 'partner').canRematch, false);
+  assert.throws(() => submit(room, 'partner', 'rematch'), { status: 403 });
+
+  submit(room, 'host', 'rematch', {}, 3000);
+  assert.equal(room.phase, 'chess');
+  assert.notEqual(room.round.id, original.id);
+  assert.deepEqual(room.round.seats, original.seats);
+  assert.deepEqual(room.settings.timeControl, timeControl);
+  assert.deepEqual(room.round.boards, original.boards.map(board => ({
+    ...board, clock: { ...board.clock, deadline: 183_000 }
+  })));
+  assert.deepEqual(room.round.drawVotes, []);
+  assert.equal(room.round.result, null);
+  assert.throws(() => submit(room, 'host', 'move', { roundId: original.id, from: 'e2', to: 'e4' }), { status: 409 });
+
+  submit(room, 'host', 'resign', {}, 4000);
+  assert.throws(() => submit(room, 'host', 'rematch', { roundId: original.id }, 5000), { status: 409 });
+  submit(room, 'host', 'rematch', { swapColors: true }, 5000);
+  assert.deepEqual(room.round.seats, original.seats.map(({ w, b }) => ({ w: b, b: w })));
+  assert.deepEqual(view(room, 'host').round.seat, { board: 0, color: 'b', team: 1 });
+});
+
+test('a rematch waits for the original lineup and preserves seats after a player rejoins', () => {
+  const room = setup();
+  const { id, seats } = room.round;
+  act(room, 'partner', 'leave', {}, 2000);
+  assert.equal(view(room, 'host').canRematch, false);
+  assert.throws(() => act(room, 'host', 'bughouse-rematch', { roundId: id }, 2100), { status: 409, message: /те же четыре/ });
+
+  joinRoom(room, newPlayer('Replacement', 'replacement'), 2200);
+  assert.equal(view(room, 'host').canRematch, false);
+  assert.throws(() => act(room, 'host', 'bughouse-rematch', { roundId: id }, 2300), { status: 409 });
+  act(room, 'replacement', 'leave', {}, 2400);
+  joinRoom(room, newPlayer('Partner', 'partner-returned'), 2500);
+  assert.equal(view(room, 'host').canRematch, true);
+  submit(room, 'host', 'rematch', {}, 2600);
+  assert.deepEqual(room.round.seats, seats);
+  assert.deepEqual(view(room, 'partner-returned').round.seat, { board: 1, color: 'b', team: 1 });
+});
+
 test('only the host can set a valid time control before starting a match', () => {
   const room = setup(4, false);
   const timeControl = { minutes: 5, increment: 3 };
@@ -255,7 +310,7 @@ test('legacy active matches keep their original timing and get clocks on the nex
   assert.equal(view(room, 'host').round.boards[0].clock, null);
   assert.deepEqual(view(room, 'host').settings.timeControl, { minutes: 10, increment: 0 });
   move(room, 'host', 'e2', 'e4');
-  act(room, 'host', 'lobby', {}, 7_000_000);
-  act(room, 'host', 'start', {}, 7_000_000);
+  submit(room, 'host', 'resign', {}, 7_000_000);
+  submit(room, 'host', 'rematch', {}, 7_000_000);
   assert.equal(view(room, 'host').round.boards[0].clock.deadline, 7_600_000);
 });

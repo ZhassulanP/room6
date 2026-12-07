@@ -7,6 +7,10 @@ const isSquare = value => typeof value === 'string' && /^[a-h][1-8]$/.test(value
 const boardTurn = board => board.fen.split(' ', 2)[1];
 const activeTimeLeft = (clock, color, now) => Math.max(0, Math.min(clock.remainingMs[color], clock.deadline - now));
 
+export function swapBughouseColors(seats) {
+  return seats.map(({ w, b }) => ({ w: b, b: w }));
+}
+
 export function bughouseSeats(room) {
   const guests = room.players.filter(player => player.id !== room.hostId);
   const partner = guests.find(player => player.id === room.settings.partnerId) ?? guests[0];
@@ -15,16 +19,16 @@ export function bughouseSeats(room) {
     { w: { id: room.hostId, team: 1 }, b: { id: opponents[0]?.id ?? null, team: 2 } },
     { w: { id: opponents[1]?.id ?? null, team: 2 }, b: { id: partner?.id ?? null, team: 1 } }
   ];
-  return room.settings.colorsSwapped ? seats.map(({ w, b }) => ({ w: b, b: w })) : seats;
+  return room.settings.colorsSwapped ? swapBughouseColors(seats) : seats;
 }
 
-export function startBughouse(room, now) {
+export function startBughouse(room, now, seats = bughouseSeats(room)) {
   const initialMs = room.settings.timeControl.minutes * 60_000;
   room.phase = 'chess';
   room.round = {
     id: crypto.randomUUID(),
     names: Object.fromEntries(room.players.map(({ id, name }) => [id, name])),
-    seats: bughouseSeats(room),
+    seats,
     boards: Array.from({ length: 2 }, () => ({
       fen: DEFAULT_POSITION, promoted: [], reserve: { w: {}, b: {} }, revision: 0, last: null,
       clock: { remainingMs: { w: initialMs, b: initialMs }, deadline: now + initialMs }
@@ -39,6 +43,11 @@ function seatOf(match, playerId) {
   if (board < 0) return null;
   const color = match.seats[board].w.id === playerId ? 'w' : 'b';
   return { board, color, team: match.seats[board][color].team };
+}
+
+export function canRematchBughouse(room) {
+  return room.phase === 'finished' && room.players.length === 4 &&
+    room.players.every(player => seatOf(room.round, player.id));
 }
 
 function legalDrops(chess, reserve) {

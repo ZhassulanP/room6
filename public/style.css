@@ -826,6 +826,7 @@ button.chess-pocket-piece { min-height:37px; min-width:41px; border-color:#5d7c9
 .chess-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .chess-result h2 { margin-bottom:4px; }
 .chess-result p { color:var(--muted); }
+.chess-result .chess-actions { margin-top:12px; }
 .chess-promotion > div { display:flex; gap:8px; flex-wrap:wrap; margin:14px 0; }
 .chess-promotion .secondary { padding:8px; background:#dbe6ec; }
 .chess-promotion .chess-piece { width:36px; }
