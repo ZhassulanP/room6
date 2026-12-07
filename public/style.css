@@ -786,9 +786,11 @@ body[data-screen="room"] .white-toggle input:checked + .toggle-track { backgroun
 .chess-teams, .chess-boards { display:grid; gap:20px; align-items:start; }
 .chess-teams { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .chess-teams ul { list-style:none; margin:0; padding:0; }
-.chess-teams li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; padding-block:7px; border-top:1px solid var(--line); overflow-wrap:anywhere; }
-.chess-lobby-controls { display:flex; align-items:flex-end; flex-wrap:wrap; gap:12px; }
-.chess-lobby-controls .field { flex:1 1 220px; min-width:0; margin:0; }
+.chess-teams li { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:6px 12px; min-height:56px; padding-block:7px; border-top:1px solid var(--line); overflow-wrap:anywhere; }
+.chess-seat-info { display:grid; gap:2px; flex:1 1 100px; min-width:0; }
+.chess-seat-info .muted { font-size:13px; }
+.chess-seat-own strong { color:var(--cobalt); }
+.chess-seat-button { min-height:40px; padding:6px 12px; }
 .chess-boards { grid-template-columns:minmax(0,1.55fr) minmax(0,1fr); }
 .chess-board-panel { min-width:0; container-type:inline-size; }
 .chess-board-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; margin-bottom:8px; }
@@ -840,11 +842,9 @@ button.chess-pocket-piece { min-height:37px; min-width:41px; border-color:#5d7c9
 @media (max-width:640px) {
   .chess-boards { grid-template-columns:minmax(0,1fr); }
   .chess-board-panel + .chess-board-panel { width:min(100%,320px); }
-  .chess-teams { gap:8px; }
+  .chess-teams { gap:8px; grid-template-columns:minmax(0,1fr); }
   .chess-teams .panel { padding:14px; }
   .chess-teams h2 { font-size:19px; }
-  .chess-teams li { display:block; }
-  .chess-teams li .muted { display:block; font-size:12px; }
 }
 @media (max-width:580px) {
   .home-option.bughouse-option h2 { width:calc(100% - 84px); font-size:clamp(25px,7vw,34px); }

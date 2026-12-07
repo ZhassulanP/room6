@@ -13,27 +13,32 @@ export function bughouseArt() {
   return `<div class="poster-art chess-art" aria-hidden="true"><div class="chess-art-board">${renderPiece('r', 'b')}</div><div class="chess-art-board">${renderPiece('n', 'w')}</div></div>`;
 }
 
+function renderLobbySeat(room, { id, color, board }, team) {
+  const own = id === room.me;
+  const key = board + color;
+  const label = t(turnColor(color));
+  const action = own ? 'chessLeaveSeat' : 'chessTakeSeat';
+  const button = !id || own ? `<button class="secondary chess-seat-button" type="button" id="chess-seat-${key}" data-chess-seat="${own ? 'leave' : key}" aria-label="${tr(action + 'Label', { team, color: label })}">${tr(action)}</button>` : '';
+  return `<li${own ? ' class="chess-seat-own"' : ''}><div class="chess-seat-info"><span class="muted">${esc(label)}</span><strong>${esc(person(room, id))}</strong></div>${button}</li>`;
+}
+
 export function bughouseLobby(room) {
   const host = room.me === room.hostId;
-  const full = room.players.length === 4;
   const ready = room.players.find(player => player.id === room.me).ready;
   const { minutes, increment } = room.settings.timeControl;
-  const teams = [1, 2].map(team => room.seats.map(board => {
-    const color = board.w.team === team ? 'w' : 'b';
-    return { id: board[color].id, color };
+  const teams = [1, 2].map(team => room.seats.map((seats, board) => {
+    const color = seats.w.team === team ? 'w' : 'b';
+    return { id: seats[color].id, color, board };
   }));
-  const partnerId = teams[0][1].id;
-  const partnerPicker = room.players.length > 2 ? `<div class="field"><label for="chess-partner">${tr('chessChoosePartner')}</label><select id="chess-partner">${room.players.filter(player => player.id !== room.hostId).map(player => `<option value="${esc(player.id)}" ${partnerId === player.id ? 'selected' : ''}>${esc(player.name)}</option>`).join('')}</select></div>` : '';
   return `<section class="lobby-color-banner"><div><h2>${tr('bughouse')}</h2></div><div class="lobby-banner-art bughouse-option">${bughouseArt()}</div></section>
-    <div class="chess-teams">${teams.map((team, index) => `<section class="panel"><h2>${tr('chessTeam', { team: index + 1 })}</h2><ul>${team.map(seat => `<li><span>${esc(person(room, seat.id))}</span><span class="muted">${tr(turnColor(seat.color))}</span></li>`).join('')}</ul></section>`).join('')}</div>
-    ${host ? `<div class="panel chess-lobby-controls">${partnerPicker}<button type="button" class="secondary" id="chess-swap-colors" data-action="bughouse-swap-colors" aria-pressed="${room.colorsSwapped}">${tr('chessSwapColors')}</button></div>` : ''}
+    <div class="chess-teams">${teams.map((team, index) => `<section class="panel"><h2>${tr('chessTeam', { team: index + 1 })}</h2><ul>${team.map(seat => renderLobbySeat(room, seat, index + 1)).join('')}</ul></section>`).join('')}</div>
     ${host ? `<form class="panel" id="chess-clock-form">
       <h2>${tr('chessTimeControl')}</h2>
       <div class="settings-grid"><div class="field"><label for="chess-minutes">${tr('chessMinutes')}</label><input id="chess-minutes" name="minutes" type="number" min="1" max="180" step="1" value="${minutes}" required></div>
       <div class="field"><label for="chess-increment">${tr('chessIncrement')}</label><input id="chess-increment" name="increment" type="number" min="0" max="180" step="1" value="${increment}" required></div></div>
       <div class="settings-save"><button class="secondary" type="submit" value="bughouse-clock">${tr('save')}</button></div>
     </form>` : `<section class="panel"><h2>${tr('chessTimeControl')}</h2><p>${tr('chessTimeControlSummary', { minutes, increment })}</p></section>`}
-    <div class="panel lobby-bottom"><div><h3>${tr('playerCount', { count: room.players.length })}</h3><p>${tr(full ? 'canStart' : 'chessWaiting')}</p></div><div class="buttons"><button class="${ready ? 'secondary' : 'primary'}" data-action="ready" aria-pressed="${ready}">${ready ? '✓ ' : ''}${tr('ready')}</button>${host ? `<button class="primary" type="submit" form="chess-clock-form" value="start" ${full ? '' : 'disabled'}>${tr('start')} →</button>` : ''}</div></div>`;
+    <div class="panel lobby-bottom"><div><h3>${tr('playerCount', { count: room.players.length })}</h3><p>${tr(room.canStart ? 'canStart' : 'chessWaiting')}</p></div><div class="buttons"><button class="${ready ? 'secondary' : 'primary'}" data-action="ready" aria-pressed="${ready}">${ready ? '✓ ' : ''}${tr('ready')}</button>${host ? `<button class="primary" type="submit" form="chess-clock-form" value="start" ${room.canStart ? '' : 'disabled'}>${tr('start')} →</button>` : ''}</div></div>`;
 }
 
 function reserve(board, color, playable) {
@@ -116,7 +121,10 @@ export function updateBughouseClocks(root, round, now) {
 }
 
 export function bindBughouse(root, room, mutate, rerender, confirmAction) {
-  root.querySelector('#chess-partner')?.addEventListener('change', event => mutate('bughouse-partner', { playerId: event.target.value }));
+  root.querySelectorAll('[data-chess-seat]').forEach(button => button.addEventListener('click', () => {
+    const choice = button.dataset.chessSeat;
+    mutate('bughouse-seat', { seat: choice === 'leave' ? null : choice });
+  }));
   if (!room.round?.seat) return;
   const { round } = room;
   root.querySelectorAll('[data-chess-rematch]').forEach(button => button.addEventListener('click', () => {

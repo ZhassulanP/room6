@@ -5,10 +5,21 @@ import { act, createRoom, joinRoom, newPlayer, tick, view } from '../src/game.js
 const names = ['Host', 'Partner', 'First opponent', 'Second opponent'];
 const tokens = ['host', 'partner', 'first', 'second'];
 
+function sit(room, token, seat, now = 1000) {
+  act(room, token, 'bughouse-seat', { seat }, now);
+}
+
+function seatPlayers(room, seats = ['0w', '1b', '0b', '1w']) {
+  seats.forEach((seat, index) => sit(room, tokens[index], seat));
+}
+
 function setup(count = 4, start = true) {
   const room = createRoom('123456', newPlayer(names[0], tokens[0]), { game: 'bughouse', capacity: 20 }, 1000);
   for (let i = 1; i < count; i++) joinRoom(room, newPlayer(names[i], tokens[i]), 1000);
-  if (start) act(room, 'host', 'start', {}, 1000);
+  if (start) {
+    seatPlayers(room);
+    act(room, 'host', 'start', {}, 1000);
+  }
   return room;
 }
 
@@ -25,7 +36,7 @@ test('chess rooms seat exactly four and cannot enter or leave through game switc
   const room = setup(3, false);
   const host = room.players[0];
   assert.deepEqual(room.settings, { game: 'bughouse', capacity: 4, timeControl: { minutes: 10, increment: 0 } });
-  assert.throws(() => act(room, 'host', 'start'), /ровно четыре/);
+  assert.throws(() => act(room, 'host', 'start'), /все четыре места/);
   assert.throws(() => act(room, 'host', 'switch-game', { game: 'spy' }), /Неизвестное действие/);
   assert.throws(() => act(room, 'host', 'settings', { game: 'wordmine' }), /Неизвестное действие/);
   for (const game of ['wordmine', 'spy']) {
@@ -33,11 +44,13 @@ test('chess rooms seat exactly four and cannot enter or leave through game switc
     assert.throws(() => act(other, 'host', 'switch-game', { game: 'bughouse' }), /Неизвестная игра/);
     assert.throws(() => act(other, 'host', 'settings', { game: 'bughouse' }), /Неизвестная игра/);
   }
-  const fourth = joinRoom(room, newPlayer(names[3], tokens[3]), 1000);
+  joinRoom(room, newPlayer(names[3], tokens[3]), 1000);
   assert.throws(() => joinRoom(room, newPlayer('Fifth', 'fifth'), 1000), /уже четыре/);
+  assert.equal(view(room, 'host').canStart, false);
+  assert.throws(() => act(room, 'host', 'start'), /все четыре места/);
+  seatPlayers(room, ['0w', '0b', '1w', '1b']);
+  assert.equal(view(room, 'host').canStart, true);
   assert.throws(() => act(room, 'second', 'start'), /ведущему/);
-  assert.throws(() => act(room, 'partner', 'bughouse-partner', { playerId: fourth.id }), /ведущему/);
-  act(room, 'host', 'bughouse-partner', { playerId: fourth.id });
   act(room, 'host', 'start', {}, 1000);
   const started = view(room, 'second');
   assert.deepEqual(started.round.seat, { board: 1, color: 'b', team: 1 });
@@ -48,22 +61,51 @@ test('chess rooms seat exactly four and cannot enter or leave through game switc
   assert.ok(started.players.every(player => !Object.hasOwn(player, 'token')));
 });
 
-test('the host can swap both boards’ colors in the lobby without changing teams', () => {
+test('players choose and release their own seats, and departures free seats', () => {
   const room = setup(4, false);
-  act(room, 'host', 'bughouse-partner', { playerId: room.players[3].id });
+  const [host, partner, first] = room.players;
+  // A lobby from an earlier release has no explicitly claimed seats.
+  room.settings.partnerId = partner.id;
+  room.settings.colorsSwapped = true;
+  assert.ok(view(room, 'host').seats.every(({ w, b }) => w.id === null && b.id === null));
+  assert.throws(() => sit(room, 'partner', '2w'), { status: 400 });
+  sit(room, 'host', '1w');
+  sit(room, 'partner', '0w');
   act(room, 'partner', 'ready');
-  const original = view(room, 'host').seats;
-  assert.throws(() => act(room, 'partner', 'bughouse-swap-colors'), /ведущему/);
-  act(room, 'host', 'bughouse-swap-colors');
-  const swapped = view(room, 'partner');
-  assert.equal(swapped.colorsSwapped, true);
-  assert.deepEqual(swapped.seats, original.map(({ w, b }) => ({ w: b, b: w })));
-  assert.ok(swapped.players.every(player => !player.ready));
+  assert.throws(() => sit(room, 'partner', '1w'), { status: 409 });
+  assert.equal(view(room, 'host').seats[0].w.id, partner.id);
+  assert.equal(view(room, 'host').seats[1].w.id, host.id);
+  sit(room, 'partner', '1b');
+  const moved = view(room, 'host');
+  assert.equal(moved.seats[0].w.id, null);
+  assert.equal(moved.seats[1].b.id, partner.id);
+  assert.equal(moved.players.find(player => player.id === partner.id).ready, false);
 
+  sit(room, 'first', '0w');
+  sit(room, 'second', '0b');
+  assert.equal(view(room, 'host').canStart, true);
+  sit(room, 'partner', null);
+  assert.equal(view(room, 'host').canStart, false);
+  sit(room, 'partner', '1b');
+  joinRoom(room, newPlayer('FIRST OPPONENT', 'first-reconnected'), 2000);
+  assert.equal(view(room, 'host').seats[0].w.id, first.id);
+  act(room, 'first-reconnected', 'leave', {}, 2100);
+  joinRoom(room, newPlayer('First opponent', 'first-returned'), 2200);
+  assert.equal(view(room, 'host').seats[0].w.id, null);
+  assert.equal(view(room, 'host').canStart, false);
+  sit(room, 'first-returned', '0w', 2300);
+  act(room, 'host', 'kick', { playerId: first.id }, 2400);
+  assert.equal(view(room, 'host').seats[0].w.id, null);
+});
+
+test('chosen seats determine match colors and teams and carry back to the lobby', () => {
+  const room = setup(4, false);
+  seatPlayers(room, ['0b', '0w', '1b', '1w']);
+  const original = view(room, 'host').seats;
   act(room, 'host', 'start', {}, 1000);
-  assert.deepEqual(view(room, 'host').round.seat, { board: 0, color: 'b', team: 1 });
-  assert.deepEqual(view(room, 'second').round.seat, { board: 1, color: 'w', team: 1 });
-  assert.throws(() => act(room, 'host', 'bughouse-swap-colors', {}, 1000), /доступны в лобби/);
+  assert.deepEqual(view(room, 'host').round.seat, { board: 0, color: 'b', team: 2 });
+  assert.deepEqual(view(room, 'second').round.seat, { board: 1, color: 'w', team: 2 });
+  assert.throws(() => sit(room, 'host', null), { status: 409 });
   assert.throws(() => move(room, 'host', 'e7', 'e5'), /ход соперника/);
   move(room, 'partner', 'e2', 'e4');
   move(room, 'host', 'd7', 'd5');
@@ -71,8 +113,6 @@ test('the host can swap both boards’ colors in the lobby without changing team
   assert.deepEqual(view(room, 'first').round.boards[1].reserve.b, { p: 1 });
 
   act(room, 'host', 'lobby');
-  assert.equal(view(room, 'host').colorsSwapped, true);
-  act(room, 'host', 'bughouse-swap-colors');
   assert.deepEqual(view(room, 'host').seats, original);
 });
 
@@ -199,7 +239,7 @@ test('all four players must agree to a draw in the current position', () => {
 test('a host rematch resets both boards and clocks while keeping seats or swapping colors', () => {
   const room = setup(4, false);
   const timeControl = { minutes: 3, increment: 2 };
-  act(room, 'host', 'bughouse-partner', { playerId: room.players[3].id });
+  seatPlayers(room, ['0w', '0b', '1w', '1b']);
   act(room, 'host', 'start', { timeControl }, 1000);
   const original = structuredClone(room.round);
   assert.equal(view(room, 'host').canRematch, false);
@@ -229,8 +269,11 @@ test('a host rematch resets both boards and clocks while keeping seats or swappi
   submit(room, 'host', 'resign', {}, 4000);
   assert.throws(() => submit(room, 'host', 'rematch', { roundId: original.id }, 5000), { status: 409 });
   submit(room, 'host', 'rematch', { swapColors: true }, 5000);
-  assert.deepEqual(room.round.seats, original.seats.map(({ w, b }) => ({ w: b, b: w })));
+  const swapped = original.seats.map(({ w, b }) => ({ w: b, b: w }));
+  assert.deepEqual(room.round.seats, swapped);
   assert.deepEqual(view(room, 'host').round.seat, { board: 0, color: 'b', team: 1 });
+  act(room, 'host', 'lobby', {}, 6000);
+  assert.deepEqual(view(room, 'host').seats, swapped);
 });
 
 test('a rematch waits for the original lineup and preserves seats after a player rejoins', () => {
@@ -253,6 +296,7 @@ test('a rematch waits for the original lineup and preserves seats after a player
 
 test('only the host can set a valid time control before starting a match', () => {
   const room = setup(4, false);
+  seatPlayers(room);
   const timeControl = { minutes: 5, increment: 3 };
   assert.throws(() => act(room, 'partner', 'bughouse-clock', { timeControl }, 1000), /ведущему/);
   assert.throws(() => act(room, 'host', 'bughouse-clock', { timeControl: { minutes: 0 } }, 1000), /Минуты на игрока/);
@@ -268,6 +312,7 @@ test('only the host can set a valid time control before starting a match', () =>
 
 test('legal moves and drops charge the active clock and add its increment only on that board', () => {
   const room = setup(4, false);
+  seatPlayers(room);
   act(room, 'host', 'start', { timeControl: { minutes: 1, increment: 2 } }, 1000);
   const [board, other] = room.round.boards;
   submit(room, 'host', 'move', { from: 'e2', to: 'e4' }, 5500);

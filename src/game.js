@@ -1,5 +1,5 @@
 import { DICTIONARIES, SPY_WORDS } from './words.js';
-import { bughouseSeats, bughouseView, canRematchBughouse, playBughouse, resignBughouse, startBughouse, swapBughouseColors, tickBughouse } from './bughouse.js';
+import { bughouseSeats, bughouseView, hasBughouseLineup, playBughouse, resignBughouse, startBughouse, swapBughouseColors, tickBughouse } from './bughouse.js';
 
 const WORD_MINE_SCHEDULE_VERSION = 1;
 const DEFAULT_BUGHOUSE_TIME_CONTROL = { minutes: 10, increment: 0 };
@@ -235,30 +235,36 @@ export function act(room, token, action, data = {}, now = Date.now()) {
     if (action === 'start') {
       onlyHost();
       requireThat(room.phase === 'lobby', 'Игра уже началась.');
-      requireThat(room.players.length === 4, 'Для шахмат нужны ровно четыре игрока.');
+      const seats = bughouseSeats(room);
+      requireThat(hasBughouseLineup(room, seats), 'Для начала партии нужно занять все четыре места.');
       room.settings.timeControl = bughouseTimeControl(data?.timeControl, room.settings.timeControl);
-      startBughouse(room, now);
+      startBughouse(room, now, seats);
     } else if (action === 'bughouse-rematch') {
       onlyHost();
       requireThat(room.round && data?.roundId === room.round.id, 'Эта партия уже завершилась или сменилась.', 409);
       requireThat(room.phase === 'finished', 'Сначала завершите партию.', 409);
-      requireThat(canRematchBughouse(room), 'Для реванша нужны те же четыре игрока.', 409);
-      const swapColors = data.swapColors === true;
       const { seats } = room.round;
-      if (swapColors) room.settings.colorsSwapped = !room.settings.colorsSwapped;
+      requireThat(hasBughouseLineup(room, seats), 'Для реванша нужны те же четыре игрока.', 409);
       room.settings.timeControl ??= { ...DEFAULT_BUGHOUSE_TIME_CONTROL };
-      startBughouse(room, now, swapColors ? swapBughouseColors(seats) : seats);
-    } else if (['bughouse-partner', 'bughouse-swap-colors', 'bughouse-clock'].includes(action)) {
+      startBughouse(room, now, data.swapColors === true ? swapBughouseColors(seats) : seats);
+    } else if (action === 'bughouse-seat') {
+      requireThat(room.phase === 'lobby', 'Место можно выбрать только в лобби.', 409);
+      const choice = data?.seat;
+      requireThat([null, '0w', '0b', '1w', '1b'].includes(choice), 'Выберите место за доской.');
+      const seats = bughouseSeats(room);
+      const target = choice === null ? undefined : seats[choice[0]][choice[1]];
+      requireThat(!target?.id || target.id === p.id, 'Это место уже занято.', 409);
+      const current = seats.flatMap(({ w, b }) => [w, b]).find(seat => seat.id === p.id);
+      if (target !== current) {
+        if (current) current.id = null;
+        if (target) target.id = p.id;
+        room.bughouseLobbySeats = seats;
+        p.ready = false;
+      }
+    } else if (action === 'bughouse-clock') {
       onlyHost();
       requireThat(room.phase === 'lobby', 'Настройки доступны в лобби.');
-      if (action === 'bughouse-partner') {
-        requireThat(room.players.some(player => player.id === data?.playerId && player.id !== p.id), 'Игрок не найден.');
-        room.settings.partnerId = data.playerId;
-      } else if (action === 'bughouse-swap-colors') {
-        room.settings.colorsSwapped = !room.settings.colorsSwapped;
-      } else {
-        room.settings.timeControl = bughouseTimeControl(data?.timeControl, room.settings.timeControl);
-      }
+      room.settings.timeControl = bughouseTimeControl(data?.timeControl, room.settings.timeControl);
       room.players.forEach(player => { player.ready = false; });
     } else if (['bughouse-move', 'bughouse-drop', 'bughouse-resign', 'bughouse-draw'].includes(action)) {
       playBughouse(room, p.id, action, data, now, requireThat);
@@ -365,6 +371,7 @@ export function act(room, token, action, data = {}, now = Date.now()) {
     delete room.progress[id];
     if (room.settings.game === 'bughouse') {
       if (room.phase === 'chess') resignBughouse(room, id, now);
+      if (room.phase === 'lobby') room.bughouseLobbySeats = bughouseSeats(room);
     } else if (room.settings.game === 'spy' && !['lobby', 'finished', 'result'].includes(room.phase)) {
       // A departure cancels the exposed round without awarding points.
       startSpyRound(room);
@@ -391,6 +398,7 @@ export function act(room, token, action, data = {}, now = Date.now()) {
   return p;
 }
 function resetLobby(room) {
+  if (room.settings.game === 'bughouse') room.bughouseLobbySeats = bughouseSeats(room, room.round.seats);
   room.phase = 'lobby'; room.round = null; room.schedule = [];
   room.players.forEach(p => { p.ready = false; });
 }
@@ -398,13 +406,14 @@ export function view(room, token, now = Date.now()) {
   const p = room.players.find(p => p.token === token);
   requireThat(p, 'Вы вышли из комнаты. Войдите снова.', 401);
   if (room.settings.game === 'bughouse') {
+    const seats = room.phase === 'lobby' ? bughouseSeats(room) : null;
     return {
       code: room.code, me: p.id, hostId: room.hostId, phase: room.phase,
       players: room.players.map(({ id, name, ready, score }) => ({ id, name, ready, score })),
       settings: { game: 'bughouse', capacity: 4, timeControl: room.settings.timeControl ?? DEFAULT_BUGHOUSE_TIME_CONTROL }, serverNow: now,
       round: room.round ? bughouseView(room, p.id) : null,
-      canRematch: p.id === room.hostId && canRematchBughouse(room),
-      ...(room.phase === 'lobby' && { seats: bughouseSeats(room), colorsSwapped: room.settings.colorsSwapped === true })
+      canRematch: p.id === room.hostId && room.phase === 'finished' && hasBughouseLineup(room, room.round.seats),
+      ...(seats && { seats, canStart: hasBughouseLineup(room, seats) })
     };
   }
   const r = room.round;

@@ -86,6 +86,18 @@ try {
   const partner = await request(chessBase + '/join', { name: 'Chess partner' });
   const first = await request(chessBase + '/join', { name: 'First opponent' });
   const second = await request(chessBase + '/join', { name: 'Second opponent' });
+  const sit = (client, seat) => request(chessBase + '/action', { action: 'bughouse-seat', data: { seat } }, client.token);
+  await request(chessBase + '/action', { action: 'start' }, chessHost.token, 400);
+  const contenders = [partner, first];
+  const claims = await Promise.allSettled(contenders.map(client => sit(client, '0w')));
+  assert.equal(claims.filter(claim => claim.status === 'fulfilled').length, 1);
+  const loser = claims.find(claim => claim.status === 'rejected');
+  assert.equal(loser.reason.actual, 409);
+  assert.match(loser.reason.message, /место уже занято/);
+  const winner = contenders[claims.findIndex(claim => claim.status === 'fulfilled')];
+  assert.equal((await request(chessBase, null, chessHost.token)).room.seats[0].w.id, winner.room.me);
+  await sit(winner, null);
+  await Promise.all([sit(chessHost, '0w'), sit(partner, '1b'), sit(first, '0b'), sit(second, '1w')]);
   const timeControl = { minutes: 1, increment: 2 };
   await request(chessBase + '/action', { action: 'bughouse-clock', data: { timeControl } }, chessHost.token);
   const match = await request(chessBase + '/action', { action: 'start' }, chessHost.token);
@@ -114,5 +126,5 @@ try {
   const finished = await request(chessBase, null, partner.token);
   assert.deepEqual(finished.room.round.result, flagged.room.round.result);
   assert.deepEqual(finished.room.round.boards[1].clock, { remainingMs: { w: 2000, b: 58_000 }, deadline: null });
-  console.log('Cloudflare artifact verified: Bughouse room, concurrent captures, piece drops and time controls.');
+  console.log('Cloudflare artifact verified: Bughouse seating, concurrent captures, piece drops and time controls.');
 } finally { db.close(); mock.restoreAll(); }

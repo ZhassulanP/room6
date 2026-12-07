@@ -11,18 +11,18 @@ export function swapBughouseColors(seats) {
   return seats.map(({ w, b }) => ({ w: b, b: w }));
 }
 
-export function bughouseSeats(room) {
-  const guests = room.players.filter(player => player.id !== room.hostId);
-  const partner = guests.find(player => player.id === room.settings.partnerId) ?? guests[0];
-  const opponents = guests.filter(player => player !== partner);
-  const seats = [
-    { w: { id: room.hostId, team: 1 }, b: { id: opponents[0]?.id ?? null, team: 2 } },
-    { w: { id: opponents[1]?.id ?? null, team: 2 }, b: { id: partner?.id ?? null, team: 1 } }
-  ];
-  return room.settings.colorsSwapped ? swapBughouseColors(seats) : seats;
+const emptySeats = [
+  { w: { id: null, team: 1 }, b: { id: null, team: 2 } },
+  { w: { id: null, team: 2 }, b: { id: null, team: 1 } }
+];
+
+export function bughouseSeats(room, seats = room.bughouseLobbySeats ?? emptySeats) {
+  const present = new Set(room.players.map(player => player.id));
+  const lobbySeat = ({ id, team }) => ({ id: present.has(id) ? id : null, team });
+  return seats.map(({ w, b }) => ({ w: lobbySeat(w), b: lobbySeat(b) }));
 }
 
-export function startBughouse(room, now, seats = bughouseSeats(room)) {
+export function startBughouse(room, now, seats) {
   const initialMs = room.settings.timeControl.minutes * 60_000;
   room.phase = 'chess';
   room.round = {
@@ -38,16 +38,15 @@ export function startBughouse(room, now, seats = bughouseSeats(room)) {
   };
 }
 
-function seatOf(match, playerId) {
-  const board = match.seats.findIndex(seats => seats.w.id === playerId || seats.b.id === playerId);
+function seatOf(seats, playerId) {
+  const board = seats.findIndex(({ w, b }) => w.id === playerId || b.id === playerId);
   if (board < 0) return null;
-  const color = match.seats[board].w.id === playerId ? 'w' : 'b';
-  return { board, color, team: match.seats[board][color].team };
+  const color = seats[board].w.id === playerId ? 'w' : 'b';
+  return { board, color, team: seats[board][color].team };
 }
 
-export function canRematchBughouse(room) {
-  return room.phase === 'finished' && room.players.length === 4 &&
-    room.players.every(player => seatOf(room.round, player.id));
+export function hasBughouseLineup(room, seats) {
+  return room.players.length === 4 && room.players.every(player => seatOf(seats, player.id));
 }
 
 function legalDrops(chess, reserve) {
@@ -101,7 +100,7 @@ export function tickBughouse(room, now) {
 }
 
 export function resignBughouse(room, playerId, now) {
-  const seat = seatOf(room.round, playerId);
+  const seat = seatOf(room.round.seats, playerId);
   if (seat) finishBughouse(room, 'resignation', now, 3 - seat.team, seat.board);
 }
 
@@ -111,7 +110,7 @@ export function playBughouse(room, playerId, action, data, now, requireThat) {
   // An action that encounters an expired clock returns the finished match to the client.
   if (match.result?.reason === 'timeout') return;
   requireThat(room.phase === 'chess', 'Эта партия уже завершилась или сменилась.', 409);
-  const seat = seatOf(match, playerId);
+  const seat = seatOf(match.seats, playerId);
   requireThat(seat, 'В этой партии вы наблюдатель.', 403);
   const { board: index, color, team } = seat;
   if (action === 'bughouse-resign') {
@@ -173,7 +172,7 @@ export function playBughouse(room, playerId, action, data, now, requireThat) {
 
 export function bughouseView(room, playerId) {
   const match = room.round;
-  const seat = seatOf(match, playerId);
+  const seat = seatOf(match.seats, playerId);
   let moves = [], drops = {};
   const boards = match.boards.map((board, index) => {
     const chess = new Chess(board.fen);
